@@ -9,12 +9,11 @@ import { SlotFillProvider, SnackbarList } from '@wordpress/components';
 import {
   Badge,
   Button,
-  IconButton,
   Notice,
   Stack,
   useEnableWpCompatOverlaySlot,
 } from '@wordpress/ui';
-import { drawerLeft, plus } from '@wordpress/icons';
+import { plus } from '@wordpress/icons';
 import {
   createInitialState,
   WP_DEFAULT_ROLE_CAPS,
@@ -40,7 +39,6 @@ import {
 } from './components/Modals';
 
 const STORAGE_KEY = 'rolecake_wp_state_v1';
-const MOBILE_BREAKPOINT = 960;
 
 interface ToastNotice {
   id: string;
@@ -70,28 +68,11 @@ function buildStagedMap(roles: RoleDef[]): Record<string, Set<string>> {
   return map;
 }
 
-function useIsMobileViewport(): boolean {
-  const [isMobile, setIsMobile] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < MOBILE_BREAKPOINT : false
-  );
-
-  useEffect(() => {
-    const mq = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`);
-    const update = () => setIsMobile(mq.matches);
-    update();
-    mq.addEventListener('change', update);
-    return () => mq.removeEventListener('change', update);
-  }, []);
-
-  return isMobile;
-}
-
 function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
   useEnableWpCompatOverlaySlot();
 
-  const isMobile = useIsMobileViewport();
-  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [navLevel, setNavLevel] = useState<'root' | 'roles'>('root');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [state, setState] = useState<RolecakeState>(() => loadState());
   const [stagedCaps, setStagedCaps] = useState<Record<string, Set<string>>>(() =>
@@ -492,95 +473,76 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
     }
   }, [activeSection, currentRole, state.roles.length, state.users.length, state.auditLog.length]);
 
-  const handleToggleSidebar = useCallback(() => {
-    if (isMobile) {
-      setMobileDrawerOpen((prev) => !prev);
-    } else {
-      setDesktopSidebarOpen((prev) => !prev);
-    }
-  }, [isMobile]);
+  const adminUsersUrl =
+    typeof window !== 'undefined' && window.location.pathname.includes('/wp-admin/')
+      ? 'users.php'
+      : '#';
 
   return (
     <SlotFillProvider>
-      <div className="rolecake-site-shell">
-        {/* Site Editor-style Left Dark Navigation Sidebar + Mobile Drawer */}
+      <div className="rolecake-shell">
+        {/* Site Editor-style Left Dark Navigation Sidebar */}
         <AdminSidebar
           activeSection={activeSection}
           onSelectSection={setActiveSection}
+          navLevel={navLevel}
+          onNavLevelChange={setNavLevel}
           roles={state.roles}
-          totalCapabilities={state.capabilities.length}
           selectedRoleSlug={currentRole.slug}
           onSelectRole={setSelectedRoleSlug}
           getStagedSet={getStagedSet}
           getRoleDiff={getRoleDiff}
-          getUsersCountForRole={getUsersCountForRole}
           pendingCount={pendingSummary.totalChanges}
           onCreateRole={() => setCreateDialog({ open: true, cloneFrom: '' })}
-          desktopOpen={!isMobile && desktopSidebarOpen}
-          mobileOpen={mobileDrawerOpen}
-          onMobileOpenChange={setMobileDrawerOpen}
+          mobileOpen={mobileMenuOpen}
+          onMobileOpenChange={setMobileMenuOpen}
+          adminUrl={adminUsersUrl}
         />
 
         {/* Light Admin Canvas framed inside the Dark Site Editor Shell */}
-        <div className="rolecake-canvas-frame">
-          <ThemeProvider
-            color={{
-              primary: primaryColor,
-              background: ADMIN_CONTENT_BACKGROUND,
-            }}
-            cornerRadius="moderate"
+        <ThemeProvider
+          color={{
+            primary: primaryColor,
+            background: ADMIN_CONTENT_BACKGROUND,
+          }}
+          cornerRadius="moderate"
+        >
+          <div
+            className="rolecake-shell__content"
+            role="region"
+            aria-label={pageMeta.title}
           >
-            <div className="rolecake-canvas-surface">
-              {/* Inject Left Sidebar / Drawer Toggle into @wordpress/admin-ui Page header */}
-              <Page.SidebarToggleFill>
-                <IconButton
-                  icon={drawerLeft}
-                  label={
-                    isMobile
-                      ? 'ナビゲーションドロワーを開く'
-                      : desktopSidebarOpen
-                        ? 'サイドバーを折りたたむ'
-                        : 'サイドバーを開く'
-                  }
-                  variant="minimal"
-                  tone="neutral"
-                  size="compact"
-                  aria-expanded={isMobile ? mobileDrawerOpen : desktopSidebarOpen}
-                  onClick={handleToggleSidebar}
-                />
-              </Page.SidebarToggleFill>
-
-              <Page
-                title={pageMeta.title}
-                subTitle={pageMeta.subTitle}
-                badges={<Badge intent="informational">{pageMeta.badge}</Badge>}
-                actions={
-                  <Stack direction="row" gap="xs" align="center">
-                    {pendingSummary.totalChanges > 0 && (
-                      <Button
-                        variant="outline"
-                        tone="brand"
-                        size="compact"
-                        onClick={() => setDiffOpen(true)}
-                      >
-                        {`未保存 ${pendingSummary.totalChanges}件を保存`}
-                      </Button>
-                    )}
+            <Page
+              title={pageMeta.title}
+              subTitle={pageMeta.subTitle}
+              badges={<Badge intent="informational">{pageMeta.badge}</Badge>}
+              actions={
+                <Stack direction="row" gap="xs" align="center">
+                  {pendingSummary.totalChanges > 0 && (
                     <Button
-                      variant="solid"
+                      variant="outline"
                       tone="brand"
                       size="compact"
-                      onClick={() => setCreateDialog({ open: true, cloneFrom: '' })}
+                      onClick={() => setDiffOpen(true)}
                     >
-                      <Button.Icon icon={plus} />
-                      新規ロール
+                      {`未保存 ${pendingSummary.totalChanges}件を保存`}
                     </Button>
-                  </Stack>
-                }
-                hasPadding
-                showSidebarToggle
-                className="rolecake-admin-page"
-              >
+                  )}
+                  <Button
+                    variant="solid"
+                    tone="brand"
+                    size="compact"
+                    onClick={() => setCreateDialog({ open: true, cloneFrom: '' })}
+                  >
+                    <Button.Icon icon={plus} />
+                    新規ロール
+                  </Button>
+                </Stack>
+              }
+              hasPadding
+              showSidebarToggle={false}
+              className="rolecake-admin-page"
+            >
                 <div className="rolecake-page-body">
                   {activeSection === 'roles' && (
                     <CapabilitiesView
@@ -710,9 +672,8 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
               <div className="rolecake-snackbar-dock">
                 <SnackbarList notices={toasts} onRemove={dismissToast} />
               </div>
-            </div>
-          </ThemeProvider>
-        </div>
+          </div>
+        </ThemeProvider>
       </div>
     </SlotFillProvider>
   );
