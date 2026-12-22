@@ -1,13 +1,16 @@
 <?php
 /**
  * Plugin Name:       Rolecake
- * Plugin URI:        https://example.com/pxlm-rolecake
+ * Plugin URI:        https://github.com/pixeliumjp/pxlm-rolecake
  * Description:       @wordpress/dataviews・@wordpress/components・@wordpress/ui で構築された現代版 WordPress ロール＆権限管理プラグイン。差分プレビュー、高リスク権限警告、ロール比較、ユーザー個別権限オーバーライド、監査ログ、PHP/WP-CLI出力に対応。
  * Version:           1.0.0
  * Requires at least: 6.8
+ * Tested up to:      7.2
  * Requires PHP:      8.0
- * Author:            PXLM
+ * Author:            Pixelium Inc.
+ * Author URI:        https://pixelium.jp/
  * License:           GPL-2.0-or-later
+ * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain:       pxlm-rolecake
  *
  * @package PxlmRolecake
@@ -20,8 +23,22 @@ if ( ! defined( 'ABSPATH' ) ) {
 define( 'ROLECAKE_VERSION', '1.0.0' );
 define( 'ROLECAKE_PATH', plugin_dir_path( __FILE__ ) );
 define( 'ROLECAKE_URL', plugin_dir_url( __FILE__ ) );
+define( 'ROLECAKE_BASENAME', plugin_basename( __FILE__ ) );
+
+if ( file_exists( ROLECAKE_PATH . 'vendor/autoload.php' ) ) {
+	require_once ROLECAKE_PATH . 'vendor/autoload.php';
+}
 
 require_once ROLECAKE_PATH . 'includes/class-rolecake-rest-controller.php';
+require_once ROLECAKE_PATH . 'includes/class-rolecake-updater.php';
+
+/**
+ * Bootstraps the Rolecake GitHub plugin updater.
+ */
+function rolecake_init_updater(): void {
+	Rolecake_Updater::get_instance();
+}
+add_action( 'plugins_loaded', 'rolecake_init_updater' );
 
 /**
  * Registers the Rolecake admin page under the Users menu.
