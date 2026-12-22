@@ -5,12 +5,13 @@ import {
   Page,
 } from '@wordpress/admin-ui';
 import { ThemeProvider } from '@wordpress/theme';
-import { SlotFillProvider, SnackbarList } from '@wordpress/components';
+import { SlotFillProvider, SnackbarList, Spinner } from '@wordpress/components';
 import {
   Badge,
   Button,
   Notice,
   Stack,
+  Text,
   useEnableWpCompatOverlaySlot,
 } from '@wordpress/ui';
 import { plus } from '@wordpress/icons';
@@ -23,6 +24,14 @@ import {
   type RoleDef,
   type UserRecord,
 } from './data/wpCatalog';
+import {
+  apiCreateRole,
+  apiDeleteRole,
+  apiUpdateRole,
+  apiUpdateUser,
+  fetchWordPressState,
+  isWordPressRestMode,
+} from './api/rolecakeApi';
 import { AdminSidebar, type NavSectionId } from './components/AdminSidebar';
 import { CapabilitiesView } from './components/CapabilitiesView';
 import { CompareView } from './components/CompareView';
@@ -45,7 +54,7 @@ interface ToastNotice {
   content: string;
 }
 
-function loadState(): RolecakeState {
+function loadLocalState(): RolecakeState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
@@ -71,12 +80,19 @@ function buildStagedMap(roles: RoleDef[]): Record<string, Set<string>> {
 function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
   useEnableWpCompatOverlaySlot();
 
+  const wpMode = useMemo(() => isWordPressRestMode(), []);
+  const [loading, setLoading] = useState<boolean>(wpMode);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [saving, setSaving] = useState<boolean>(false);
+
   const [navLevel, setNavLevel] = useState<'root' | 'roles'>('root');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const [state, setState] = useState<RolecakeState>(() => loadState());
+  const [state, setState] = useState<RolecakeState>(() =>
+    wpMode ? createInitialState() : loadLocalState()
+  );
   const [stagedCaps, setStagedCaps] = useState<Record<string, Set<string>>>(() =>
-    buildStagedMap(loadState().roles)
+    buildStagedMap(wpMode ? createInitialState().roles : loadLocalState().roles)
   );
   const [activeSection, setActiveSection] = useState<NavSectionId>('roles');
   const [selectedRoleSlug, setSelectedRoleSlug] = useState<string>('editor');
@@ -94,14 +110,6 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
   const [diffOpen, setDiffOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore sandbox storage errors
-    }
-  }, [state]);
-
   const notify = useCallback((content: string) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev.slice(-2), { id, content }]);
@@ -110,6 +118,41 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  const reloadFromWordPress = useCallback(async () => {
+    if (!wpMode) return;
+    setSyncError(null);
+    try {
+      const remote = await fetchWordPressState();
+      setState(remote);
+      setStagedCaps(buildStagedMap(remote.roles));
+      setSelectedRoleSlug((prev) =>
+        remote.roles.some((r) => r.slug === prev)
+          ? prev
+          : (remote.roles.find((r) => r.slug === 'editor')?.slug ?? remote.roles[0]?.slug ?? 'administrator')
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'WordPress データの読み込みに失敗しました';
+      setSyncError(msg);
+    } finally {
+      setLoading(false);
+    }
+  }, [wpMode]);
+
+  useEffect(() => {
+    if (wpMode) {
+      void reloadFromWordPress();
+    }
+  }, [wpMode, reloadFromWordPress]);
+
+  useEffect(() => {
+    if (wpMode) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // Ignore sandbox storage errors
+    }
+  }, [wpMode, state]);
 
   const getStagedSet = useCallback(
     (roleSlug: string): Set<string> => {
@@ -191,8 +234,28 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
   );
 
   const handleCommitChanges = useCallback(
-    (note: string) => {
+    async (note: string) => {
       if (pendingSummary.totalChanges === 0) return;
+
+      if (wpMode) {
+        setSaving(true);
+        try {
+          for (const item of pendingSummary.diffs) {
+            await apiUpdateRole(item.role.slug, {
+              caps: [...getStagedSet(item.role.slug)],
+              note: note.trim() || `+${item.added.length}追加 / -${item.removed.length}解除`,
+            });
+          }
+          await reloadFromWordPress();
+          notify(`${pendingSummary.diffs.length}件のロール変更を WordPress DB に保存しました`);
+        } catch (err) {
+          notify(`保存に失敗しました: ${err instanceof Error ? err.message : '不明なエラー'}`);
+        } finally {
+          setSaving(false);
+        }
+        return;
+      }
+
       const newLogs: AuditEntry[] = [];
       const nextRoles = state.roles.map((role) => {
         const match = pendingSummary.diffs.find((d) => d.role.slug === role.slug);
@@ -219,7 +282,7 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
       setStagedCaps(buildStagedMap(nextRoles));
       notify(`${pendingSummary.diffs.length}件のロール変更を保存しました`);
     },
-    [pendingSummary, state.roles, getStagedSet, notify]
+    [pendingSummary, wpMode, state.roles, getStagedSet, reloadFromWordPress, notify]
   );
 
   const handleDiscardChanges = useCallback(() => {
@@ -228,8 +291,26 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
   }, [state.roles, notify]);
 
   const handleCreateRole = useCallback(
-    ({ name, slug, desc, cloneFrom }: { name: string; slug: string; desc: string; cloneFrom: string }) => {
+    async ({ name, slug, desc, cloneFrom }: { name: string; slug: string; desc: string; cloneFrom: string }) => {
       const baseCaps = cloneFrom ? [...getStagedSet(cloneFrom)] : [];
+      const note = cloneFrom ? `${cloneFrom} から ${baseCaps.length}権限を複製` : '権限0から新規作成';
+
+      if (wpMode) {
+        setSaving(true);
+        try {
+          await apiCreateRole({ slug, name, desc, caps: baseCaps, note });
+          await reloadFromWordPress();
+          setSelectedRoleSlug(slug);
+          setActiveSection('roles');
+          notify(`ロール「${name}」を WordPress DB に作成しました`);
+        } catch (err) {
+          notify(`ロール作成に失敗しました: ${err instanceof Error ? err.message : '不明なエラー'}`);
+        } finally {
+          setSaving(false);
+        }
+        return;
+      }
+
       const newRole: RoleDef = { slug, name, desc, isCore: false, isProtected: false, caps: baseCaps };
       const log: AuditEntry = {
         id: `log-${Date.now()}`,
@@ -237,7 +318,7 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
         actor: '佐藤 健太 (administrator)',
         action: cloneFrom ? 'ロールを複製作成' : '新規ロールを作成',
         target: `${name} (${slug})`,
-        note: cloneFrom ? `${cloneFrom} から ${baseCaps.length}権限を複製` : '権限0から新規作成',
+        note,
         diff: { added: baseCaps, removed: [] },
       };
       setState((prev) => ({
@@ -250,18 +331,32 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
       setActiveSection('roles');
       notify(`ロール「${name}」を作成しました`);
     },
-    [getStagedSet, notify]
+    [wpMode, getStagedSet, reloadFromWordPress, notify]
   );
 
   const handleEditRoleSave = useCallback(
-    (slug: string, name: string, desc: string) => {
+    async (slug: string, name: string, desc: string) => {
+      if (wpMode) {
+        setSaving(true);
+        try {
+          await apiUpdateRole(slug, { name, desc });
+          await reloadFromWordPress();
+          notify(`ロール「${name}」の情報を WordPress DB に保存しました`);
+        } catch (err) {
+          notify(`更新に失敗しました: ${err instanceof Error ? err.message : '不明なエラー'}`);
+        } finally {
+          setSaving(false);
+        }
+        return;
+      }
+
       setState((prev) => ({
         ...prev,
         roles: prev.roles.map((r) => (r.slug === slug ? { ...r, name, desc } : r)),
       }));
       notify(`ロール「${name}」の情報を更新しました`);
     },
-    [notify]
+    [wpMode, reloadFromWordPress, notify]
   );
 
   const handleResetRoleDefault = useCallback(
@@ -275,9 +370,24 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
   );
 
   const handleDeleteRole = useCallback(
-    (roleSlug: string) => {
+    async (roleSlug: string) => {
       const target = state.roles.find((r) => r.slug === roleSlug);
       if (!target || target.isCore) return;
+
+      if (wpMode) {
+        setSaving(true);
+        try {
+          await apiDeleteRole(roleSlug);
+          await reloadFromWordPress();
+          notify(`ロール「${target.name}」を WordPress DB から削除しました`);
+        } catch (err) {
+          notify(`削除に失敗しました: ${err instanceof Error ? err.message : '不明なエラー'}`);
+        } finally {
+          setSaving(false);
+        }
+        return;
+      }
+
       const nextRoles = state.roles.filter((r) => r.slug !== roleSlug);
       const nextUsers = state.users.map((u) => ({
         ...u,
@@ -309,7 +419,7 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
       }
       notify(`ロール「${target.name}」を削除しました`);
     },
-    [state.roles, state.users, selectedRoleSlug, notify]
+    [wpMode, state.roles, state.users, selectedRoleSlug, reloadFromWordPress, notify]
   );
 
   const handleAddCustomCap = useCallback(
@@ -317,25 +427,34 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
       setState((prev) => ({
         ...prev,
         capabilities: [...prev.capabilities, cap],
-        roles: prev.roles.map((r) =>
-          r.slug === 'administrator' ? { ...r, caps: [...r.caps, cap.slug] } : r
-        ),
       }));
-      setStagedCaps((prev) => {
-        const next = { ...prev };
-        next.administrator = new Set([...(next.administrator ?? []), cap.slug]);
-        if (grantToCurrent && selectedRoleSlug !== 'administrator') {
-          next[selectedRoleSlug] = new Set([...(next[selectedRoleSlug] ?? []), cap.slug]);
-        }
-        return next;
-      });
-      notify(`カスタム権限「${cap.slug}」を追加しました`);
+      if (grantToCurrent && selectedRoleSlug !== 'administrator') {
+        setStagedCaps((prev) => ({
+          ...prev,
+          [selectedRoleSlug]: new Set([...(prev[selectedRoleSlug] ?? []), cap.slug]),
+        }));
+      }
+      notify(`カスタム権限「${cap.slug}」を追加しました（保存でロールへ反映されます）`);
     },
     [selectedRoleSlug, notify]
   );
 
   const handleSaveUser = useCallback(
-    (updated: UserRecord) => {
+    async (updated: UserRecord) => {
+      if (wpMode) {
+        setSaving(true);
+        try {
+          await apiUpdateUser(updated);
+          await reloadFromWordPress();
+          notify(`${updated.name} の権限設定を WordPress DB に保存しました`);
+        } catch (err) {
+          notify(`ユーザー保存に失敗しました: ${err instanceof Error ? err.message : '不明なエラー'}`);
+        } finally {
+          setSaving(false);
+        }
+        return;
+      }
+
       const log: AuditEntry = {
         id: `log-${Date.now()}`,
         timestamp: new Date().toISOString(),
@@ -352,7 +471,7 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
       }));
       notify(`${updated.name} の権限設定を保存しました`);
     },
-    [notify]
+    [wpMode, reloadFromWordPress, notify]
   );
 
   const handleRollbackAudit = useCallback(
@@ -382,8 +501,8 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
           return 'roles 配列が見つかりません。';
         }
         const nextCaps = [...state.capabilities];
-        const nextRoles = [...state.roles];
         const nextStaged = { ...stagedCaps };
+        const newRolesToCreate: { slug: string; name: string; desc: string; caps: string[] }[] = [];
         let count = 0;
 
         for (const item of parsed.roles) {
@@ -402,19 +521,17 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
               });
             }
           });
-          const existing = nextRoles.find((r) => r.slug === item.slug);
+          const existing = state.roles.find((r) => r.slug === item.slug);
           if (existing) {
             if (!existing.isProtected) {
               nextStaged[existing.slug] = new Set(caps);
               count++;
             }
           } else {
-            nextRoles.push({
+            newRolesToCreate.push({
               slug: item.slug,
               name: item.name || item.slug,
               desc: item.desc || 'インポートされたカスタムロール',
-              isCore: false,
-              isProtected: false,
               caps,
             });
             nextStaged[item.slug] = new Set(caps);
@@ -422,25 +539,60 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
           }
         }
 
-        setState((prev) => ({ ...prev, capabilities: nextCaps, roles: nextRoles }));
-        setStagedCaps(nextStaged);
+        if (wpMode && newRolesToCreate.length > 0) {
+          void (async () => {
+            setSaving(true);
+            try {
+              for (const nr of newRolesToCreate) {
+                await apiCreateRole({ ...nr, note: 'JSONインポートにより作成' });
+              }
+              await reloadFromWordPress();
+              setStagedCaps((prev) => ({ ...prev, ...nextStaged }));
+              notify(`${count}件のロールをインポートしました（既存ロールの変更は保存ボタンで確定してください）`);
+            } catch (err) {
+              notify(`インポートに失敗しました: ${err instanceof Error ? err.message : '不明なエラー'}`);
+            } finally {
+              setSaving(false);
+            }
+          })();
+        } else {
+          setState((prev) => ({
+            ...prev,
+            capabilities: nextCaps,
+            roles: [
+              ...prev.roles,
+              ...newRolesToCreate.map((nr) => ({
+                ...nr,
+                isCore: false,
+                isProtected: false,
+              })),
+            ],
+          }));
+          setStagedCaps(nextStaged);
+          notify(`${count}件のロールをインポートしました`);
+        }
+
         setActiveSection('roles');
-        notify(`${count}件のロールをインポートしました`);
         return null;
       } catch (e) {
         return `JSONの解析に失敗しました: ${(e as Error).message}`;
       }
     },
-    [state.capabilities, state.roles, stagedCaps, notify]
+    [wpMode, state.capabilities, state.roles, stagedCaps, reloadFromWordPress, notify]
   );
 
   const handleFactoryReset = useCallback(() => {
+    if (wpMode) {
+      void reloadFromWordPress();
+      notify('WordPress DB から最新状態を再読み込みしました');
+      return;
+    }
     const fresh = createInitialState();
     setState(fresh);
     setStagedCaps(buildStagedMap(fresh.roles));
     setSelectedRoleSlug('editor');
     notify('初期デモデータにリセットしました');
-  }, [notify]);
+  }, [wpMode, reloadFromWordPress, notify]);
 
   const currentRole = state.roles.find((r) => r.slug === selectedRoleSlug) ?? state.roles[0];
 
@@ -515,7 +667,14 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
             <Page
               title={pageMeta.title}
               subTitle={pageMeta.subTitle}
-              badges={<Badge intent="informational">{pageMeta.badge}</Badge>}
+              badges={
+                <Stack direction="row" gap="xs" align="center">
+                  <Badge intent="informational">{pageMeta.badge}</Badge>
+                  <Badge intent={wpMode ? 'stable' : 'draft'}>
+                    {wpMode ? 'WordPress DB 接続中' : 'デモモード'}
+                  </Badge>
+                </Stack>
+              }
               actions={
                 <Stack direction="row" gap="xs" align="center">
                   {pendingSummary.totalChanges > 0 && (
@@ -523,6 +682,7 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
                       variant="outline"
                       tone="brand"
                       size="compact"
+                      disabled={saving}
                       onClick={() => setDiffOpen(true)}
                     >
                       {`未保存 ${pendingSummary.totalChanges}件を保存`}
@@ -532,6 +692,7 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
                     variant="solid"
                     tone="brand"
                     size="compact"
+                    disabled={saving}
                     onClick={() => setCreateDialog({ open: true, cloneFrom: '' })}
                   >
                     <Button.Icon icon={plus} />
@@ -543,135 +704,161 @@ function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
               showSidebarToggle={false}
               className="rolecake-admin-page"
             >
-                <div className="rolecake-page-body">
-                  {activeSection === 'roles' && (
-                    <CapabilitiesView
-                      role={currentRole}
-                      capabilities={state.capabilities}
-                      getStagedSet={getStagedSet}
-                      getRoleDiff={getRoleDiff}
-                      getUsersCountForRole={getUsersCountForRole}
-                      onToggleCap={handleToggleCap}
-                      onBulkSetCaps={handleBulkSetCaps}
-                      onCloneRole={(slug) => setCreateDialog({ open: true, cloneFrom: slug })}
-                      onEditRole={(slug) =>
-                        setEditRoleTarget(state.roles.find((r) => r.slug === slug) ?? null)
-                      }
-                      onResetRoleDefault={handleResetRoleDefault}
-                      onDeleteRole={(slug) =>
-                        setDeleteRoleTarget(state.roles.find((r) => r.slug === slug) ?? null)
-                      }
-                      onAddCustomCap={() => setAddCapOpen(true)}
-                      onJumpToUsers={(slug) => {
-                        setUsersRoleFilter(slug);
-                        setActiveSection('users');
-                      }}
-                    />
-                  )}
+              <div className="rolecake-page-body">
+                {syncError && (
+                  <div style={{ marginBottom: 16 }}>
+                    <Notice.Root intent="error">
+                      <Notice.Title>WordPress REST API との通信エラー</Notice.Title>
+                      <Notice.Description>{syncError}</Notice.Description>
+                      <Notice.Actions>
+                        <Notice.ActionButton onClick={() => void reloadFromWordPress()}>
+                          再読み込み
+                        </Notice.ActionButton>
+                      </Notice.Actions>
+                    </Notice.Root>
+                  </div>
+                )}
 
-                  {activeSection === 'compare' && (
-                    <CompareView
-                      roles={state.roles}
-                      capabilities={state.capabilities}
-                      getStagedSet={getStagedSet}
-                      onToggleCap={handleToggleCap}
-                    />
-                  )}
+                {loading ? (
+                  <Stack direction="row" align="center" gap="sm" style={{ padding: 24 }}>
+                    <Spinner />
+                    <Text variant="body-md">WordPress からロールと権限を読み込んでいます…</Text>
+                  </Stack>
+                ) : (
+                  <>
+                    {activeSection === 'roles' && (
+                      <CapabilitiesView
+                        role={currentRole}
+                        capabilities={state.capabilities}
+                        getStagedSet={getStagedSet}
+                        getRoleDiff={getRoleDiff}
+                        getUsersCountForRole={getUsersCountForRole}
+                        onToggleCap={handleToggleCap}
+                        onBulkSetCaps={handleBulkSetCaps}
+                        onCloneRole={(slug) => setCreateDialog({ open: true, cloneFrom: slug })}
+                        onEditRole={(slug) =>
+                          setEditRoleTarget(state.roles.find((r) => r.slug === slug) ?? null)
+                        }
+                        onResetRoleDefault={handleResetRoleDefault}
+                        onDeleteRole={(slug) =>
+                          setDeleteRoleTarget(state.roles.find((r) => r.slug === slug) ?? null)
+                        }
+                        onAddCustomCap={() => setAddCapOpen(true)}
+                        onJumpToUsers={(slug) => {
+                          setUsersRoleFilter(slug);
+                          setActiveSection('users');
+                        }}
+                      />
+                    )}
 
-                  {activeSection === 'users' && (
-                    <UsersView
-                      users={state.users}
-                      roles={state.roles}
-                      capabilities={state.capabilities}
-                      initialRoleFilter={usersRoleFilter}
-                      getStagedSet={getStagedSet}
-                      onSaveUser={handleSaveUser}
-                    />
-                  )}
+                    {activeSection === 'compare' && (
+                      <CompareView
+                        roles={state.roles}
+                        capabilities={state.capabilities}
+                        getStagedSet={getStagedSet}
+                        onToggleCap={handleToggleCap}
+                      />
+                    )}
 
-                  {activeSection === 'export' && (
-                    <AuditExportView
-                      roles={state.roles}
-                      auditLog={state.auditLog}
-                      hasPendingChanges={pendingSummary.totalChanges > 0}
-                      getStagedSet={getStagedSet}
-                      onRollbackAudit={handleRollbackAudit}
-                      onOpenImport={() => setImportOpen(true)}
-                      onFactoryReset={handleFactoryReset}
-                      onNotify={notify}
-                    />
-                  )}
-                </div>
-              </Page>
+                    {activeSection === 'users' && (
+                      <UsersView
+                        users={state.users}
+                        roles={state.roles}
+                        capabilities={state.capabilities}
+                        initialRoleFilter={usersRoleFilter}
+                        getStagedSet={getStagedSet}
+                        onSaveUser={(u) => void handleSaveUser(u)}
+                      />
+                    )}
 
-              {/* Pending Staged Changes Floating Notice */}
-              {pendingSummary.totalChanges > 0 && (
-                <div className="rolecake-pending-dock">
-                  <Notice.Root intent="info">
-                    <Notice.Title>
-                      {`${pendingSummary.diffs.length}ロールで計${pendingSummary.totalChanges}件の未保存変更（+${pendingSummary.totalAdded} / -${pendingSummary.totalRemoved}）`}
-                    </Notice.Title>
-                    <Notice.Actions>
-                      <Notice.ActionButton variant="minimal" onClick={handleDiscardChanges}>
-                        破棄
-                      </Notice.ActionButton>
-                      <Notice.ActionButton variant="solid" onClick={() => setDiffOpen(true)}>
-                        差分を確認して保存
-                      </Notice.ActionButton>
-                    </Notice.Actions>
-                  </Notice.Root>
-                </div>
-              )}
-
-              {/* Dialogs rendered inside the light ThemeProvider so overlays match admin canvas */}
-              <CreateRoleDialog
-                open={createDialog.open}
-                cloneFromSlug={createDialog.cloneFrom}
-                roles={state.roles}
-                getStagedSet={getStagedSet}
-                onClose={() => setCreateDialog({ open: false, cloneFrom: '' })}
-                onCreate={handleCreateRole}
-              />
-
-              <EditRoleDialog
-                role={editRoleTarget}
-                onClose={() => setEditRoleTarget(null)}
-                onSave={handleEditRoleSave}
-              />
-
-              <AddCustomCapDialog
-                open={addCapOpen}
-                capabilities={state.capabilities}
-                selectedRoleName={currentRole.name}
-                onClose={() => setAddCapOpen(false)}
-                onAdd={handleAddCustomCap}
-              />
-
-              <DiffReviewDialog
-                open={diffOpen}
-                diffs={pendingSummary.diffs}
-                capabilities={state.capabilities}
-                onClose={() => setDiffOpen(false)}
-                onConfirm={handleCommitChanges}
-              />
-
-              <DeleteRoleDialog
-                role={deleteRoleTarget}
-                assignedUsers={deleteRoleTarget ? getUsersCountForRole(deleteRoleTarget.slug) : 0}
-                onClose={() => setDeleteRoleTarget(null)}
-                onDelete={handleDeleteRole}
-              />
-
-              <ImportJsonDialog
-                open={importOpen}
-                onClose={() => setImportOpen(false)}
-                onImport={handleImportJson}
-              />
-
-              {/* Snackbar notifications (@wordpress/components) */}
-              <div className="rolecake-snackbar-dock">
-                <SnackbarList notices={toasts} onRemove={dismissToast} />
+                    {activeSection === 'export' && (
+                      <AuditExportView
+                        roles={state.roles}
+                        auditLog={state.auditLog}
+                        hasPendingChanges={pendingSummary.totalChanges > 0}
+                        getStagedSet={getStagedSet}
+                        onRollbackAudit={handleRollbackAudit}
+                        onOpenImport={() => setImportOpen(true)}
+                        onFactoryReset={handleFactoryReset}
+                        onNotify={notify}
+                      />
+                    )}
+                  </>
+                )}
               </div>
+            </Page>
+
+            {/* Pending Staged Changes Floating Notice */}
+            {pendingSummary.totalChanges > 0 && (
+              <div className="rolecake-pending-dock">
+                <Notice.Root intent="info">
+                  <Notice.Title>
+                    {`${pendingSummary.diffs.length}ロールで計${pendingSummary.totalChanges}件の未保存変更（+${pendingSummary.totalAdded} / -${pendingSummary.totalRemoved}）`}
+                  </Notice.Title>
+                  <Notice.Actions>
+                    <Notice.ActionButton variant="minimal" onClick={handleDiscardChanges}>
+                      破棄
+                    </Notice.ActionButton>
+                    <Notice.ActionButton
+                      variant="solid"
+                      onClick={() => setDiffOpen(true)}
+                    >
+                      {saving ? '保存中…' : '差分を確認して保存'}
+                    </Notice.ActionButton>
+                  </Notice.Actions>
+                </Notice.Root>
+              </div>
+            )}
+
+            {/* Dialogs rendered inside the light ThemeProvider so overlays match admin canvas */}
+            <CreateRoleDialog
+              open={createDialog.open}
+              cloneFromSlug={createDialog.cloneFrom}
+              roles={state.roles}
+              getStagedSet={getStagedSet}
+              onClose={() => setCreateDialog({ open: false, cloneFrom: '' })}
+              onCreate={(payload) => void handleCreateRole(payload)}
+            />
+
+            <EditRoleDialog
+              role={editRoleTarget}
+              onClose={() => setEditRoleTarget(null)}
+              onSave={(slug, name, desc) => void handleEditRoleSave(slug, name, desc)}
+            />
+
+            <AddCustomCapDialog
+              open={addCapOpen}
+              capabilities={state.capabilities}
+              selectedRoleName={currentRole.name}
+              onClose={() => setAddCapOpen(false)}
+              onAdd={handleAddCustomCap}
+            />
+
+            <DiffReviewDialog
+              open={diffOpen}
+              diffs={pendingSummary.diffs}
+              capabilities={state.capabilities}
+              onClose={() => setDiffOpen(false)}
+              onConfirm={(note) => void handleCommitChanges(note)}
+            />
+
+            <DeleteRoleDialog
+              role={deleteRoleTarget}
+              assignedUsers={deleteRoleTarget ? getUsersCountForRole(deleteRoleTarget.slug) : 0}
+              onClose={() => setDeleteRoleTarget(null)}
+              onDelete={(slug) => void handleDeleteRole(slug)}
+            />
+
+            <ImportJsonDialog
+              open={importOpen}
+              onClose={() => setImportOpen(false)}
+              onImport={handleImportJson}
+            />
+
+            {/* Snackbar notifications (@wordpress/components) */}
+            <div className="rolecake-snackbar-dock">
+              <SnackbarList notices={toasts} onRemove={dismissToast} />
+            </div>
           </div>
         </ThemeProvider>
       </div>
