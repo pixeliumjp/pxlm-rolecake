@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ADMIN_CONTENT_BACKGROUND,
+  getAdminThemeColors,
+  Page,
+} from '@wordpress/admin-ui';
 import { ThemeProvider } from '@wordpress/theme';
-import { SnackbarList } from '@wordpress/components';
+import { SlotFillProvider, SnackbarList } from '@wordpress/components';
 import {
   Badge,
   Button,
-  Icon,
+  IconButton,
   Notice,
   Stack,
-  Tabs,
-  Text,
   useEnableWpCompatOverlaySlot,
 } from '@wordpress/ui';
-import { plus } from '@wordpress/icons';
-import { rolecakeIcon } from './components/RolecakeIcon';
+import { drawerLeft, plus } from '@wordpress/icons';
 import {
   createInitialState,
   WP_DEFAULT_ROLE_CAPS,
@@ -22,6 +24,7 @@ import {
   type RoleDef,
   type UserRecord,
 } from './data/wpCatalog';
+import { AdminSidebar, type NavSectionId } from './components/AdminSidebar';
 import { CapabilitiesView } from './components/CapabilitiesView';
 import { CompareView } from './components/CompareView';
 import { UsersView } from './components/UsersView';
@@ -37,6 +40,7 @@ import {
 } from './components/Modals';
 
 const STORAGE_KEY = 'rolecake_wp_state_v1';
+const MOBILE_BREAKPOINT = 960;
 
 interface ToastNotice {
   id: string;
@@ -66,14 +70,34 @@ function buildStagedMap(roles: RoleDef[]): Record<string, Set<string>> {
   return map;
 }
 
-function RolecakeWorkspace() {
+function useIsMobileViewport(): boolean {
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < MOBILE_BREAKPOINT : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`);
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+
+  return isMobile;
+}
+
+function RolecakeWorkspace({ primaryColor }: { primaryColor: string }) {
   useEnableWpCompatOverlaySlot();
+
+  const isMobile = useIsMobileViewport();
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   const [state, setState] = useState<RolecakeState>(() => loadState());
   const [stagedCaps, setStagedCaps] = useState<Record<string, Set<string>>>(() =>
     buildStagedMap(loadState().roles)
   );
-  const [activeTab, setActiveTab] = useState<string>('roles');
+  const [activeSection, setActiveSection] = useState<NavSectionId>('roles');
   const [selectedRoleSlug, setSelectedRoleSlug] = useState<string>('editor');
   const [usersRoleFilter, setUsersRoleFilter] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
@@ -242,7 +266,7 @@ function RolecakeWorkspace() {
       }));
       setStagedCaps((prev) => ({ ...prev, [slug]: new Set(baseCaps) }));
       setSelectedRoleSlug(slug);
-      setActiveTab('roles');
+      setActiveSection('roles');
       notify(`ロール「${name}」を作成しました`);
     },
     [getStagedSet, notify]
@@ -363,7 +387,7 @@ function RolecakeWorkspace() {
         [role.slug]: new Set(entry.snapshotBefore),
       }));
       setSelectedRoleSlug(role.slug);
-      setActiveTab('roles');
+      setActiveSection('roles');
       notify(`「${role.name}」を変更前の状態にステージングしました。確認して保存してください。`);
     },
     [state.roles, notify]
@@ -419,7 +443,7 @@ function RolecakeWorkspace() {
 
         setState((prev) => ({ ...prev, capabilities: nextCaps, roles: nextRoles }));
         setStagedCaps(nextStaged);
-        setActiveTab('roles');
+        setActiveSection('roles');
         notify(`${count}件のロールをインポートしました`);
         return null;
       } catch (e) {
@@ -439,192 +463,287 @@ function RolecakeWorkspace() {
 
   const currentRole = state.roles.find((r) => r.slug === selectedRoleSlug) ?? state.roles[0];
 
+  const pageMeta = useMemo(() => {
+    switch (activeSection) {
+      case 'roles':
+        return {
+          title: `${currentRole.name} の権限`,
+          subTitle: `ロール（${currentRole.slug}）に付与される WordPress Capability を DataViews で検索・フィルタ・一括編集できます。`,
+          badge: currentRole.isCore ? 'WordPress標準' : 'カスタムロール',
+        };
+      case 'compare':
+        return {
+          title: 'ロール比較マトリクス',
+          subTitle: '複数ロール間の権限差を横並びで比較し、セルをクリックして直接ON/OFFできます。',
+          badge: `${state.roles.length}ロール`,
+        };
+      case 'users':
+        return {
+          title: 'ユーザー別ロール＆権限',
+          subTitle: '複数ロールの兼任（Secondary Roles）および個別許可・個別拒否と最終的な実効権限を管理します。',
+          badge: `${state.users.length}名`,
+        };
+      case 'export':
+        return {
+          title: '監査ログ・コード出力',
+          subTitle: '権限変更の監査履歴からのロールバック、および PHP / WP-CLI / JSON 出力を行います。',
+          badge: `履歴 ${state.auditLog.length}件`,
+        };
+    }
+  }, [activeSection, currentRole, state.roles.length, state.users.length, state.auditLog.length]);
+
+  const handleToggleSidebar = useCallback(() => {
+    if (isMobile) {
+      setMobileDrawerOpen((prev) => !prev);
+    } else {
+      setDesktopSidebarOpen((prev) => !prev);
+    }
+  }, [isMobile]);
+
   return (
-    <div className="rolecake-shell">
-      <Tabs.Root value={activeTab} onValueChange={setActiveTab}>
-        {/* Header Bar */}
-        <header className="rolecake-header">
-          <div className="rolecake-header-inner">
-            <Stack direction="row" justify="space-between" align="center" wrap="wrap" gap="md">
-              <Stack direction="row" align="center" gap="sm">
-                <Icon icon={rolecakeIcon} size={24} />
-                <Stack direction="column" gap="xs">
-                  <Stack direction="row" align="center" gap="xs">
-                    <Text render={<h1 style={{ margin: 0 }} />} variant="heading-md">
-                      Rolecake
-                    </Text>
-                    <Badge intent="informational">WP 7.0 UI</Badge>
+    <SlotFillProvider>
+      <div className="rolecake-site-shell">
+        {/* Site Editor-style Left Dark Navigation Sidebar + Mobile Drawer */}
+        <AdminSidebar
+          activeSection={activeSection}
+          onSelectSection={setActiveSection}
+          roles={state.roles}
+          totalCapabilities={state.capabilities.length}
+          selectedRoleSlug={currentRole.slug}
+          onSelectRole={setSelectedRoleSlug}
+          getStagedSet={getStagedSet}
+          getRoleDiff={getRoleDiff}
+          getUsersCountForRole={getUsersCountForRole}
+          pendingCount={pendingSummary.totalChanges}
+          onCreateRole={() => setCreateDialog({ open: true, cloneFrom: '' })}
+          desktopOpen={!isMobile && desktopSidebarOpen}
+          mobileOpen={mobileDrawerOpen}
+          onMobileOpenChange={setMobileDrawerOpen}
+        />
+
+        {/* Light Admin Canvas framed inside the Dark Site Editor Shell */}
+        <div className="rolecake-canvas-frame">
+          <ThemeProvider
+            color={{
+              primary: primaryColor,
+              background: ADMIN_CONTENT_BACKGROUND,
+            }}
+            cornerRadius="moderate"
+          >
+            <div className="rolecake-canvas-surface">
+              {/* Inject Left Sidebar / Drawer Toggle into @wordpress/admin-ui Page header */}
+              <Page.SidebarToggleFill>
+                <IconButton
+                  icon={drawerLeft}
+                  label={
+                    isMobile
+                      ? 'ナビゲーションドロワーを開く'
+                      : desktopSidebarOpen
+                        ? 'サイドバーを折りたたむ'
+                        : 'サイドバーを開く'
+                  }
+                  variant="minimal"
+                  tone="neutral"
+                  size="compact"
+                  aria-expanded={isMobile ? mobileDrawerOpen : desktopSidebarOpen}
+                  onClick={handleToggleSidebar}
+                />
+              </Page.SidebarToggleFill>
+
+              <Page
+                title={pageMeta.title}
+                subTitle={pageMeta.subTitle}
+                badges={<Badge intent="informational">{pageMeta.badge}</Badge>}
+                actions={
+                  <Stack direction="row" gap="xs" align="center">
+                    {pendingSummary.totalChanges > 0 && (
+                      <Button
+                        variant="outline"
+                        tone="brand"
+                        size="compact"
+                        onClick={() => setDiffOpen(true)}
+                      >
+                        {`未保存 ${pendingSummary.totalChanges}件を保存`}
+                      </Button>
+                    )}
+                    <Button
+                      variant="solid"
+                      tone="brand"
+                      size="compact"
+                      onClick={() => setCreateDialog({ open: true, cloneFrom: '' })}
+                    >
+                      <Button.Icon icon={plus} />
+                      新規ロール
+                    </Button>
                   </Stack>
-                </Stack>
-              </Stack>
-
-              <Tabs.List>
-                <Tabs.Tab value="roles">ロールと権限</Tabs.Tab>
-                <Tabs.Tab value="compare">ロール比較</Tabs.Tab>
-                <Tabs.Tab value="users">ユーザー権限</Tabs.Tab>
-                <Tabs.Tab value="export">履歴・出力</Tabs.Tab>
-              </Tabs.List>
-
-              <Button
-                variant="solid"
-                tone="brand"
-                size="compact"
-                onClick={() => setCreateDialog({ open: true, cloneFrom: '' })}
+                }
+                hasPadding
+                showSidebarToggle
+                className="rolecake-admin-page"
               >
-                <Button.Icon icon={plus} />
-                新規ロール
-              </Button>
-            </Stack>
-          </div>
-        </header>
+                <div className="rolecake-page-body">
+                  {activeSection === 'roles' && (
+                    <CapabilitiesView
+                      role={currentRole}
+                      capabilities={state.capabilities}
+                      getStagedSet={getStagedSet}
+                      getRoleDiff={getRoleDiff}
+                      getUsersCountForRole={getUsersCountForRole}
+                      onToggleCap={handleToggleCap}
+                      onBulkSetCaps={handleBulkSetCaps}
+                      onCloneRole={(slug) => setCreateDialog({ open: true, cloneFrom: slug })}
+                      onEditRole={(slug) =>
+                        setEditRoleTarget(state.roles.find((r) => r.slug === slug) ?? null)
+                      }
+                      onResetRoleDefault={handleResetRoleDefault}
+                      onDeleteRole={(slug) =>
+                        setDeleteRoleTarget(state.roles.find((r) => r.slug === slug) ?? null)
+                      }
+                      onAddCustomCap={() => setAddCapOpen(true)}
+                      onJumpToUsers={(slug) => {
+                        setUsersRoleFilter(slug);
+                        setActiveSection('users');
+                      }}
+                    />
+                  )}
 
-        {/* Main Content */}
-        <main className="rolecake-main">
-          <Tabs.Panel value="roles">
-            <CapabilitiesView
-              roles={state.roles}
-              capabilities={state.capabilities}
-              selectedRoleSlug={currentRole.slug}
-              onSelectRole={setSelectedRoleSlug}
-              getStagedSet={getStagedSet}
-              getRoleDiff={getRoleDiff}
-              getUsersCountForRole={getUsersCountForRole}
-              onToggleCap={handleToggleCap}
-              onBulkSetCaps={handleBulkSetCaps}
-              onCloneRole={(slug) => setCreateDialog({ open: true, cloneFrom: slug })}
-              onEditRole={(slug) =>
-                setEditRoleTarget(state.roles.find((r) => r.slug === slug) ?? null)
-              }
-              onResetRoleDefault={handleResetRoleDefault}
-              onDeleteRole={(slug) =>
-                setDeleteRoleTarget(state.roles.find((r) => r.slug === slug) ?? null)
-              }
-              onAddCustomCap={() => setAddCapOpen(true)}
-              onJumpToUsers={(slug) => {
-                setUsersRoleFilter(slug);
-                setActiveTab('users');
-              }}
-            />
-          </Tabs.Panel>
+                  {activeSection === 'compare' && (
+                    <CompareView
+                      roles={state.roles}
+                      capabilities={state.capabilities}
+                      getStagedSet={getStagedSet}
+                      onToggleCap={handleToggleCap}
+                    />
+                  )}
 
-          <Tabs.Panel value="compare">
-            <CompareView
-              roles={state.roles}
-              capabilities={state.capabilities}
-              getStagedSet={getStagedSet}
-              onToggleCap={handleToggleCap}
-            />
-          </Tabs.Panel>
+                  {activeSection === 'users' && (
+                    <UsersView
+                      users={state.users}
+                      roles={state.roles}
+                      capabilities={state.capabilities}
+                      initialRoleFilter={usersRoleFilter}
+                      getStagedSet={getStagedSet}
+                      onSaveUser={handleSaveUser}
+                    />
+                  )}
 
-          <Tabs.Panel value="users">
-            <UsersView
-              users={state.users}
-              roles={state.roles}
-              capabilities={state.capabilities}
-              initialRoleFilter={usersRoleFilter}
-              getStagedSet={getStagedSet}
-              onSaveUser={handleSaveUser}
-            />
-          </Tabs.Panel>
+                  {activeSection === 'export' && (
+                    <AuditExportView
+                      roles={state.roles}
+                      auditLog={state.auditLog}
+                      hasPendingChanges={pendingSummary.totalChanges > 0}
+                      getStagedSet={getStagedSet}
+                      onRollbackAudit={handleRollbackAudit}
+                      onOpenImport={() => setImportOpen(true)}
+                      onFactoryReset={handleFactoryReset}
+                      onNotify={notify}
+                    />
+                  )}
+                </div>
+              </Page>
 
-          <Tabs.Panel value="export">
-            <AuditExportView
-              roles={state.roles}
-              auditLog={state.auditLog}
-              hasPendingChanges={pendingSummary.totalChanges > 0}
-              getStagedSet={getStagedSet}
-              onRollbackAudit={handleRollbackAudit}
-              onOpenImport={() => setImportOpen(true)}
-              onFactoryReset={handleFactoryReset}
-              onNotify={notify}
-            />
-          </Tabs.Panel>
-        </main>
-      </Tabs.Root>
+              {/* Pending Staged Changes Floating Notice */}
+              {pendingSummary.totalChanges > 0 && (
+                <div className="rolecake-pending-dock">
+                  <Notice.Root intent="info">
+                    <Notice.Title>
+                      {`${pendingSummary.diffs.length}ロールで計${pendingSummary.totalChanges}件の未保存変更（+${pendingSummary.totalAdded} / -${pendingSummary.totalRemoved}）`}
+                    </Notice.Title>
+                    <Notice.Actions>
+                      <Notice.ActionButton variant="minimal" onClick={handleDiscardChanges}>
+                        破棄
+                      </Notice.ActionButton>
+                      <Notice.ActionButton variant="solid" onClick={() => setDiffOpen(true)}>
+                        差分を確認して保存
+                      </Notice.ActionButton>
+                    </Notice.Actions>
+                  </Notice.Root>
+                </div>
+              )}
 
-      {/* Pending Staged Changes Floating Notice */}
-      {pendingSummary.totalChanges > 0 && (
-        <div className="rolecake-pending-dock">
-          <Notice.Root intent="info">
-            <Notice.Title>
-              {`${pendingSummary.diffs.length}ロールで計${pendingSummary.totalChanges}件の未保存変更（+${pendingSummary.totalAdded} / -${pendingSummary.totalRemoved}）`}
-            </Notice.Title>
-            <Notice.Actions>
-              <Notice.ActionButton variant="minimal" onClick={handleDiscardChanges}>
-                破棄
-              </Notice.ActionButton>
-              <Notice.ActionButton variant="solid" onClick={() => setDiffOpen(true)}>
-                差分を確認して保存
-              </Notice.ActionButton>
-            </Notice.Actions>
-          </Notice.Root>
+              {/* Dialogs rendered inside the light ThemeProvider so overlays match admin canvas */}
+              <CreateRoleDialog
+                open={createDialog.open}
+                cloneFromSlug={createDialog.cloneFrom}
+                roles={state.roles}
+                getStagedSet={getStagedSet}
+                onClose={() => setCreateDialog({ open: false, cloneFrom: '' })}
+                onCreate={handleCreateRole}
+              />
+
+              <EditRoleDialog
+                role={editRoleTarget}
+                onClose={() => setEditRoleTarget(null)}
+                onSave={handleEditRoleSave}
+              />
+
+              <AddCustomCapDialog
+                open={addCapOpen}
+                capabilities={state.capabilities}
+                selectedRoleName={currentRole.name}
+                onClose={() => setAddCapOpen(false)}
+                onAdd={handleAddCustomCap}
+              />
+
+              <DiffReviewDialog
+                open={diffOpen}
+                diffs={pendingSummary.diffs}
+                capabilities={state.capabilities}
+                onClose={() => setDiffOpen(false)}
+                onConfirm={handleCommitChanges}
+              />
+
+              <DeleteRoleDialog
+                role={deleteRoleTarget}
+                assignedUsers={deleteRoleTarget ? getUsersCountForRole(deleteRoleTarget.slug) : 0}
+                onClose={() => setDeleteRoleTarget(null)}
+                onDelete={handleDeleteRole}
+              />
+
+              <ImportJsonDialog
+                open={importOpen}
+                onClose={() => setImportOpen(false)}
+                onImport={handleImportJson}
+              />
+
+              {/* Snackbar notifications (@wordpress/components) */}
+              <div className="rolecake-snackbar-dock">
+                <SnackbarList notices={toasts} onRemove={dismissToast} />
+              </div>
+            </div>
+          </ThemeProvider>
         </div>
-      )}
-
-      {/* Dialogs */}
-      <CreateRoleDialog
-        open={createDialog.open}
-        cloneFromSlug={createDialog.cloneFrom}
-        roles={state.roles}
-        getStagedSet={getStagedSet}
-        onClose={() => setCreateDialog({ open: false, cloneFrom: '' })}
-        onCreate={handleCreateRole}
-      />
-
-      <EditRoleDialog
-        role={editRoleTarget}
-        onClose={() => setEditRoleTarget(null)}
-        onSave={handleEditRoleSave}
-      />
-
-      <AddCustomCapDialog
-        open={addCapOpen}
-        capabilities={state.capabilities}
-        selectedRoleName={currentRole.name}
-        onClose={() => setAddCapOpen(false)}
-        onAdd={handleAddCustomCap}
-      />
-
-      <DiffReviewDialog
-        open={diffOpen}
-        diffs={pendingSummary.diffs}
-        capabilities={state.capabilities}
-        onClose={() => setDiffOpen(false)}
-        onConfirm={handleCommitChanges}
-      />
-
-      <DeleteRoleDialog
-        role={deleteRoleTarget}
-        assignedUsers={deleteRoleTarget ? getUsersCountForRole(deleteRoleTarget.slug) : 0}
-        onClose={() => setDeleteRoleTarget(null)}
-        onDelete={handleDeleteRole}
-      />
-
-      <ImportJsonDialog
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        onImport={handleImportJson}
-      />
-
-      {/* Snackbar notifications (@wordpress/components) */}
-      <div className="rolecake-snackbar-dock">
-        <SnackbarList notices={toasts} onRemove={dismissToast} />
       </div>
-    </div>
+    </SlotFillProvider>
   );
 }
 
 export function App() {
+  const adminColors = useMemo(() => {
+    try {
+      const detected = getAdminThemeColors();
+      return {
+        primary: detected?.primary || '#3858e9',
+        background: detected?.background || '#1d2327',
+      };
+    } catch {
+      return {
+        primary: '#3858e9',
+        background: '#1d2327',
+      };
+    }
+  }, []);
+
   return (
     <ThemeProvider
       isRoot
       color={{
-        primary: '#3858e9',
-        background: '#f8f8f8',
+        primary: adminColors.primary,
+        background: adminColors.background,
       }}
       cornerRadius="moderate"
     >
-      <RolecakeWorkspace />
+      <RolecakeWorkspace primaryColor={adminColors.primary} />
     </ThemeProvider>
   );
 }

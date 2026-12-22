@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@wordpress/admin-ui": "^3.4.1",
     "@wordpress/components": "^45.2.1",
     "@wordpress/dataviews": "^22.3.1",
     "@wordpress/element": "^6.45.0",
