@@ -1,0 +1,29 @@
+name: Feature Request（機能要望・機能追加）
+description: 新機能やUI/UX改善を提案する
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 背景・課題
+      description: どのような課題やユースケースを解決したいですか？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 提案内容
+      description: 期待するUI・API・挙動（使用したい WordPress パッケージ等）を記載してください。
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 完了条件（Acceptance Criteria）
+      placeholder: |
+        - [ ] ...
+        - [ ] `composer run phpcs` がパスする
+        - [ ] `npm run build` がパスする
+    validations:
+      required: false

@@ -1,0 +1,31 @@
+{
+  "name": "pxlm-rolecake",
+  "version": "1.0.0",
+  "description": "Rolecake — Modern WordPress User Role Editor built with @wordpress/dataviews, @wordpress/components, and @wordpress/ui",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:singlefile": "SINGLEFILE=1 vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@wordpress/components": "^45.2.1",
+    "@wordpress/dataviews": "^22.3.1",
+    "@wordpress/element": "^6.45.0",
+    "@wordpress/i18n": "^6.12.0",
+    "@wordpress/icons": "^21.2.1",
+    "@wordpress/theme": "^5.2.1",
+    "@wordpress/ui": "^0.29.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.0.0",
+    "vite-plugin-singlefile": "^2.3.0"
+  }
+}

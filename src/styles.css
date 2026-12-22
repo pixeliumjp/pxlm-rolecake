@@ -1,0 +1,237 @@
+@layer wp-ui, rolecake;
+
+@layer rolecake {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    position: relative;
+    min-height: 100vh;
+    background-color: var(--wpds-color-background-surface-neutral-weak);
+    color: var(--wpds-color-foreground-content-neutral);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .rolecake-shell {
+    isolation: isolate;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .rolecake-header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background-color: var(--wpds-color-background-surface-neutral);
+    border-bottom: var(--wpds-border-width-xs) solid var(--wpds-color-stroke-surface-neutral-weak);
+  }
+
+  .rolecake-header-inner {
+    max-width: 1360px;
+    width: 100%;
+    margin: 0 auto;
+    padding: var(--wpds-dimension-padding-md) var(--wpds-dimension-padding-xl);
+    box-sizing: border-box;
+  }
+
+  .rolecake-main {
+    max-width: 1360px;
+    width: 100%;
+    margin: 0 auto;
+    padding: var(--wpds-dimension-padding-xl);
+    padding-bottom: 104px;
+    box-sizing: border-box;
+    flex: 1;
+  }
+
+  .rolecake-editor-grid {
+    display: grid;
+    grid-template-columns: 280px minmax(0, 1fr);
+    gap: var(--wpds-dimension-gap-xl);
+    align-items: start;
+  }
+
+  .rolecake-sidebar {
+    position: sticky;
+    top: 84px;
+  }
+
+  .rolecake-role-item {
+    width: 100%;
+    text-align: left;
+    border: var(--wpds-border-width-xs) solid transparent;
+    border-radius: var(--wpds-border-radius-lg);
+    padding: var(--wpds-dimension-padding-md);
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease;
+    box-sizing: border-box;
+  }
+
+  .rolecake-role-item:hover {
+    background-color: var(--wpds-color-background-surface-neutral-weak);
+  }
+
+  .rolecake-role-item.is-active {
+    background-color: var(--wpds-color-background-surface-brand);
+    border-color: var(--wpds-color-stroke-surface-brand);
+  }
+
+  .rolecake-metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--wpds-dimension-gap-md);
+    padding-top: var(--wpds-dimension-padding-md);
+    border-top: var(--wpds-border-width-xs) solid var(--wpds-color-stroke-surface-neutral-weak);
+  }
+
+  .rolecake-code-slug {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px;
+    padding: 2px 6px;
+    border-radius: var(--wpds-border-radius-md);
+    background-color: var(--wpds-color-background-surface-neutral-weak);
+    border: var(--wpds-border-width-xs) solid var(--wpds-color-stroke-surface-neutral-weak);
+  }
+
+  .rolecake-code-block {
+    margin: 0;
+    padding: var(--wpds-dimension-padding-lg);
+    border-radius: var(--wpds-border-radius-lg);
+    background-color: var(--wpds-color-background-surface-neutral-weak);
+    border: var(--wpds-border-width-xs) solid var(--wpds-color-stroke-surface-neutral);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    overflow: auto;
+    max-height: 420px;
+  }
+
+  .rolecake-compare-table-wrap {
+    overflow-x: auto;
+    width: 100%;
+    padding: 0 var(--wpds-dimension-padding-lg);
+    box-sizing: border-box;
+  }
+
+  .rolecake-compare-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  .rolecake-compare-table th,
+  .rolecake-compare-table td {
+    padding: var(--wpds-dimension-padding-sm) var(--wpds-dimension-padding-md);
+    border-bottom: var(--wpds-border-width-xs) solid var(--wpds-color-stroke-surface-neutral-weak);
+    text-align: left;
+    vertical-align: middle;
+  }
+
+  .rolecake-compare-table thead th {
+    background-color: var(--wpds-color-background-surface-neutral-weak);
+    font-weight: 600;
+  }
+
+  .rolecake-compare-cell-center {
+    text-align: center !important;
+    border-left: var(--wpds-border-width-xs) solid var(--wpds-color-stroke-surface-neutral-weak);
+  }
+
+  .rolecake-compare-cell-added {
+    background-color: var(--wpds-color-background-surface-success-weak);
+  }
+
+  .rolecake-compare-cell-removed {
+    background-color: var(--wpds-color-background-surface-error-weak);
+  }
+
+  .rolecake-audit-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: var(--wpds-dimension-gap-xl);
+    align-items: start;
+  }
+
+  .rolecake-pending-dock {
+    position: fixed;
+    left: 50%;
+    bottom: var(--wpds-dimension-padding-lg);
+    transform: translateX(-50%);
+    width: min(740px, calc(100% - 24px));
+    z-index: 30;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+    border-radius: var(--wpds-border-radius-lg);
+  }
+
+  .rolecake-snackbar-dock {
+    position: fixed;
+    left: var(--wpds-dimension-padding-lg);
+    bottom: var(--wpds-dimension-padding-lg);
+    z-index: 60;
+  }
+
+  .rolecake-dataviews-card {
+    overflow: hidden;
+  }
+
+  .rolecake-dataviews-body {
+    overflow-x: auto;
+    padding: 0 var(--wpds-dimension-padding-md) var(--wpds-dimension-padding-sm);
+    box-sizing: border-box;
+  }
+
+  .rolecake-nowrap-badge {
+    white-space: nowrap;
+  }
+
+  .rolecake-mobile-role-select {
+    display: none;
+  }
+
+  .rolecake-cap-override-list {
+    max-height: 300px;
+    overflow-y: auto;
+    border: var(--wpds-border-width-xs) solid var(--wpds-color-stroke-surface-neutral-weak);
+    border-radius: var(--wpds-border-radius-lg);
+  }
+
+  .rolecake-cap-override-row {
+    padding: var(--wpds-dimension-padding-sm) var(--wpds-dimension-padding-md);
+    border-bottom: var(--wpds-border-width-xs) solid var(--wpds-color-stroke-surface-neutral-weak);
+  }
+
+  .rolecake-cap-override-row:last-child {
+    border-bottom: none;
+  }
+
+  @media (max-width: 960px) {
+    .rolecake-editor-grid,
+    .rolecake-audit-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .rolecake-sidebar {
+      display: none;
+    }
+
+    .rolecake-mobile-role-select {
+      display: block;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .rolecake-header-inner,
+    .rolecake-main {
+      padding-left: var(--wpds-dimension-padding-md);
+      padding-right: var(--wpds-dimension-padding-md);
+    }
+
+    .rolecake-metrics-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "pxlm/pxlm-rolecake",
+  "description": "Rolecake — Modern WordPress User Role Editor built with @wordpress/dataviews, @wordpress/components, and @wordpress/ui.",
+  "type": "wordpress-plugin",
+  "license": "GPL-2.0-or-later",
+  "require": {
+    "php": ">=8.0"
+  },
+  "require-dev": {
+    "wp-coding-standards/wpcs": "^3.1",
+    "dealerdirect/phpcodesniffer-composer-installer": "^1.0"
+  },
+  "config": {
+    "allow-plugins": {
+      "dealerdirect/phpcodesniffer-composer-installer": true
+    },
+    "sort-packages": true
+  },
+  "scripts": {
+    "phpcs": "phpcs",
+    "phpcbf": "phpcbf",
+    "lint:php": "phpcs -s"
+  }
+}
