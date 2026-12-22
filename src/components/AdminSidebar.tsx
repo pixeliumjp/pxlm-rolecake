@@ -1,18 +1,13 @@
-import { NavigableRegion } from '@wordpress/admin-ui';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import {
-  Badge,
-  Button,
-  Drawer,
-  Icon,
-  Meter,
-  Stack,
-  Text,
-} from '@wordpress/ui';
-import {
+  chevronLeft,
   chevronRightSmall,
+  closeSmall,
   code,
+  Icon,
   key,
   lock,
+  menu,
   people,
   plus,
   table,
@@ -25,201 +20,298 @@ export type NavSectionId = 'roles' | 'compare' | 'users' | 'export';
 interface AdminSidebarProps {
   activeSection: NavSectionId;
   onSelectSection: (section: NavSectionId) => void;
+  navLevel: 'root' | 'roles';
+  onNavLevelChange: (level: 'root' | 'roles') => void;
   roles: RoleDef[];
-  totalCapabilities: number;
   selectedRoleSlug: string;
   onSelectRole: (slug: string) => void;
   getStagedSet: (roleSlug: string) => Set<string>;
   getRoleDiff: (roleSlug: string) => { added: string[]; removed: string[] };
-  getUsersCountForRole: (roleSlug: string) => number;
   pendingCount: number;
   onCreateRole: () => void;
-  desktopOpen: boolean;
   mobileOpen: boolean;
   onMobileOpenChange: (open: boolean) => void;
+  adminUrl: string;
 }
 
-const NAV_ITEMS: { id: NavSectionId; label: string; icon: typeof key }[] = [
-  { id: 'roles', label: 'ロールと権限', icon: key },
+const NAV_ITEMS: {
+  id: NavSectionId;
+  label: string;
+  icon: typeof key;
+  hasSubmenu?: boolean;
+}[] = [
+  { id: 'roles', label: 'ロールと権限', icon: key, hasSubmenu: true },
   { id: 'compare', label: 'ロール比較', icon: table },
   { id: 'users', label: 'ユーザー権限', icon: people },
   { id: 'export', label: '履歴・出力', icon: code },
 ];
 
-function SidebarContent({
+export function AdminSidebar({
   activeSection,
   onSelectSection,
+  navLevel,
+  onNavLevelChange,
   roles,
-  totalCapabilities,
   selectedRoleSlug,
   onSelectRole,
   getStagedSet,
   getRoleDiff,
-  getUsersCountForRole,
   pendingCount,
   onCreateRole,
-  onAfterNavigate,
-}: Omit<AdminSidebarProps, 'desktopOpen' | 'mobileOpen' | 'onMobileOpenChange'> & {
-  onAfterNavigate?: () => void;
-}) {
+  mobileOpen,
+  onMobileOpenChange,
+  adminUrl,
+}: AdminSidebarProps) {
+  const nested = navLevel === 'roles';
+  const currentRole = roles.find((r) => r.slug === selectedRoleSlug) ?? roles[0];
+  const levelRef = useRef<HTMLDivElement | null>(null);
+  const toggleRef = useRef<HTMLButtonElement | null>(null);
+  const previousNested = useRef(nested);
+  const returnFocus = useRef(false);
+
+  const closeMobile = useCallback(() => {
+    returnFocus.current = true;
+    onMobileOpenChange(false);
+  }, [onMobileOpenChange]);
+
+  useLayoutEffect(() => {
+    const node = levelRef.current;
+    if (!node) return;
+
+    if (previousNested.current !== nested) {
+      if (
+        window.matchMedia('(min-width: 783px) and (prefers-reduced-motion: no-preference)')
+          .matches
+      ) {
+        node.classList.add(nested ? 'is-forward' : 'is-backward');
+      }
+      previousNested.current = nested;
+      const target = node.querySelector<HTMLElement>(
+        nested ? '.rolecake-shell__back' : '[aria-current]'
+      );
+      target?.focus();
+    }
+
+    if (mobileOpen) {
+      node.querySelector<HTMLElement>('[aria-current]')?.focus();
+    } else if (returnFocus.current) {
+      returnFocus.current = false;
+      toggleRef.current?.focus();
+    }
+  }, [nested, mobileOpen]);
+
+  useEffect(() => {
+    const compact = window.matchMedia('(max-width: 782px)');
+    const onResize = () => {
+      if (!compact.matches) {
+        onMobileOpenChange(false);
+      } else if (
+        levelRef.current &&
+        levelRef.current.contains(document.activeElement)
+      ) {
+        toggleRef.current?.focus();
+      }
+    };
+    compact.addEventListener('change', onResize);
+    return () => compact.removeEventListener('change', onResize);
+  }, [onMobileOpenChange]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        closeMobile();
+      }
+    };
+    document.addEventListener('keydown', onEscape);
+    return () => document.removeEventListener('keydown', onEscape);
+  }, [mobileOpen, closeMobile]);
+
+  const activeSectionLabel =
+    activeSection === 'roles'
+      ? currentRole.name
+      : (NAV_ITEMS.find((i) => i.id === activeSection)?.label ?? 'Rolecake');
+
+  const description = nested
+    ? '編集するロールを選択するか、新しいカスタムロールを作成します。'
+    : 'WordPress のユーザーロールと権限を一覧・比較・監査できます。';
+
   return (
-    <div className="rolecake-sidebar-inner">
-      {/* Brand Header */}
-      <div className="rolecake-sidebar-brand">
-        <Stack direction="row" align="center" justify="space-between" gap="sm" style={{ width: '100%' }}>
-          <Stack direction="row" align="center" gap="sm">
-            <span className="rolecake-sidebar-logo">
-              <Icon icon={rolecakeIcon} size={22} />
-            </span>
-            <Stack direction="column" gap="xs">
-              <Text variant="heading-md">Rolecake</Text>
-              <Text variant="body-sm">WordPress Role Editor</Text>
-            </Stack>
-          </Stack>
-          {pendingCount > 0 && <Badge intent="medium">{`未保存 ${pendingCount}`}</Badge>}
-        </Stack>
+    <aside className={`rolecake-shell__sidebar${mobileOpen ? ' is-open' : ''}`}>
+      {/* Mobile Compact Header Bar (Site Editor pattern) */}
+      <div className="rolecake-shell__compact">
+        <button
+          type="button"
+          ref={toggleRef}
+          className="rolecake-shell__toggle"
+          aria-controls="rolecake-navigation"
+          aria-expanded={mobileOpen}
+          onClick={() => onMobileOpenChange(true)}
+        >
+          <Icon icon={menu} aria-hidden="true" />
+          <span>メニュー</span>
+        </button>
+        <strong>{activeSectionLabel}</strong>
       </div>
 
-      {/* Primary Site Editor-style Navigation */}
-      <nav aria-label="メインメニュー" className="rolecake-sidebar-section">
-        <div className="rolecake-sidebar-section-label">
-          <Text variant="body-sm">メニュー</Text>
-        </div>
-        <Stack direction="column" gap="xs">
-          {NAV_ITEMS.map((item) => {
-            const active = activeSection === item.id;
-            return (
+      {/* Site Editor Dark Navigation Drawer / Sidebar */}
+      <div className="rolecake-shell__menu" id="rolecake-navigation">
+        <div
+          className="rolecake-shell__level"
+          ref={levelRef}
+          key={nested ? 'roles-level' : 'root-level'}
+          onAnimationEnd={(event) => {
+            if (event.animationName === 'rolecake-menu-slide') {
+              event.currentTarget.classList.remove('is-forward', 'is-backward');
+            }
+          }}
+        >
+          <div className="rolecake-shell__brand">
+            {nested ? (
               <button
-                key={item.id}
                 type="button"
-                aria-current={active ? 'page' : undefined}
-                className={`rolecake-nav-item ${active ? 'is-active' : ''}`}
-                onClick={() => {
-                  onSelectSection(item.id);
-                  onAfterNavigate?.();
-                }}
+                className="rolecake-shell__back"
+                onClick={() => onNavLevelChange('root')}
+                aria-label="メインメニューに戻る"
+                title="メインメニューに戻る"
               >
-                <span className="rolecake-nav-item-main">
-                  <Icon icon={item.icon} size={18} />
-                  <Text variant="body-md">{item.label}</Text>
+                <Icon icon={chevronLeft} aria-hidden="true" />
+              </button>
+            ) : (
+              <a
+                className="rolecake-shell__back"
+                href={adminUrl}
+                aria-label="WordPress に戻る"
+                title="WordPress に戻る"
+              >
+                <Icon icon={chevronLeft} aria-hidden="true" />
+              </a>
+            )}
+
+            <strong className="rolecake-shell__heading">
+              {nested ? (
+                <span>ロールと権限</span>
+              ) : (
+                <span className="rolecake-shell__brand-title">
+                  <span className="rolecake-shell__logo" aria-hidden="true">
+                    {rolecakeIcon}
+                  </span>
+                  <span>Rolecake</span>
                 </span>
-                <Icon icon={chevronRightSmall} size={18} />
-              </button>
-            );
-          })}
-        </Stack>
-      </nav>
+              )}
+            </strong>
 
-      {/* Roles Quick Drill-down List */}
-      <section aria-label="ロール一覧" className="rolecake-sidebar-section rolecake-sidebar-roles">
-        <Stack
-          direction="row"
-          justify="space-between"
-          align="center"
-          className="rolecake-sidebar-section-label"
-        >
-          <Text variant="body-sm">{`ロール (${roles.length})`}</Text>
-          <Button
-            variant="minimal"
-            tone="neutral"
-            size="small"
-            onClick={() => {
-              onCreateRole();
-              onAfterNavigate?.();
-            }}
-          >
-            <Button.Icon icon={plus} />
-            新規
-          </Button>
-        </Stack>
+            {pendingCount > 0 && !nested && (
+              <span className="rolecake-shell__pill" aria-label={`未保存の変更 ${pendingCount}件`}>
+                {pendingCount}
+              </span>
+            )}
 
-        <Stack direction="column" gap="xs">
-          {roles.map((r) => {
-            const isSelected = activeSection === 'roles' && r.slug === selectedRoleSlug;
-            const staged = getStagedSet(r.slug);
-            const diff = getRoleDiff(r.slug);
-            const diffCount = diff.added.length + diff.removed.length;
-            const pct = Math.round((staged.size / Math.max(1, totalCapabilities)) * 100);
-            return (
-              <button
-                key={r.slug}
-                type="button"
-                className={`rolecake-sidebar-role-btn ${isSelected ? 'is-active' : ''}`}
-                onClick={() => {
-                  onSelectRole(r.slug);
-                  onSelectSection('roles');
-                  onAfterNavigate?.();
-                }}
-              >
-                <Stack direction="column" gap="xs" style={{ width: '100%' }}>
-                  <Stack direction="row" justify="space-between" align="center" gap="xs">
-                    <Stack direction="row" align="center" gap="xs">
-                      <Text variant="body-md">{r.name}</Text>
-                      {r.isProtected && <Icon icon={lock} size={13} />}
-                      {!r.isCore && <Badge intent="informational">独自</Badge>}
-                    </Stack>
-                    {diffCount > 0 ? (
-                      <Badge intent="medium">{`+${diff.added.length}/-${diff.removed.length}`}</Badge>
-                    ) : (
-                      <Text variant="body-sm">{`${staged.size}権限`}</Text>
-                    )}
-                  </Stack>
-                  <Stack direction="row" justify="space-between" align="center" gap="xs">
-                    <code className="rolecake-sidebar-slug">{r.slug}</code>
-                    <Text variant="body-sm">{`${getUsersCountForRole(r.slug)}名`}</Text>
-                  </Stack>
-                  <Meter.Root value={pct} min={0} max={100}>
-                    <Meter.Track>
-                      <Meter.Indicator tone={isSelected ? 'brand' : 'neutral'} />
-                    </Meter.Track>
-                  </Meter.Root>
-                </Stack>
-              </button>
-            );
-          })}
-        </Stack>
-      </section>
-    </div>
-  );
-}
+            <button
+              type="button"
+              className="rolecake-shell__close"
+              onClick={closeMobile}
+              aria-label="メニューを閉じる"
+            >
+              <Icon icon={closeSmall} aria-hidden="true" />
+            </button>
+          </div>
 
-export function AdminSidebar(props: AdminSidebarProps) {
-  const { desktopOpen, mobileOpen, onMobileOpenChange, ...contentProps } = props;
+          <p className="rolecake-shell__description">{description}</p>
 
-  return (
-    <>
-      {/* Desktop Site Editor Left Sidebar */}
-      {desktopOpen && (
-        <NavigableRegion
-          as="aside"
-          ariaLabel="Rolecake サイドバーナビゲーション"
-          className="rolecake-site-sidebar"
-        >
-          <SidebarContent {...contentProps} />
-        </NavigableRegion>
-      )}
-
-      {/* Mobile / Narrow Viewport Left Slide Drawer (@wordpress/ui Drawer) */}
-      <Drawer.Root
-        open={mobileOpen}
-        onOpenChange={onMobileOpenChange}
-        swipeDirection="left"
-      >
-        <Drawer.Popup className="rolecake-mobile-drawer-popup">
-          <Drawer.Header>
-            <Stack direction="row" justify="space-between" align="center" style={{ width: '100%' }}>
-              <Drawer.Title>ナビゲーション</Drawer.Title>
-              <Drawer.CloseIconButton />
-            </Stack>
-          </Drawer.Header>
-          <Drawer.Content>
-            <SidebarContent
-              {...contentProps}
-              onAfterNavigate={() => onMobileOpenChange(false)}
-            />
-          </Drawer.Content>
-        </Drawer.Popup>
-      </Drawer.Root>
-    </>
+          <nav aria-label={nested ? 'ロール一覧' : 'Rolecake メインメニュー'}>
+            {!nested ? (
+              <ul>
+                {NAV_ITEMS.map((item) => {
+                  const selected = activeSection === item.id;
+                  const showCurrentRole = item.id === 'roles';
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        className="rolecake-shell__nav-button"
+                        aria-current={selected ? 'page' : undefined}
+                        onClick={() => {
+                          onSelectSection(item.id);
+                          if (item.hasSubmenu) {
+                            onNavLevelChange('roles');
+                          } else {
+                            onMobileOpenChange(false);
+                          }
+                        }}
+                      >
+                        <Icon icon={item.icon} aria-hidden="true" />
+                        <span className="rolecake-shell__nav-label">{item.label}</span>
+                        {item.hasSubmenu && (
+                          <Icon icon={chevronRightSmall} aria-hidden="true" />
+                        )}
+                      </button>
+                      {showCurrentRole && (
+                        <button
+                          type="button"
+                          className="rolecake-shell__current"
+                          onClick={() => {
+                            onSelectSection('roles');
+                            onNavLevelChange('roles');
+                          }}
+                        >
+                          {`${currentRole.name} (${currentRole.slug})`}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <ul>
+                {roles.map((r) => {
+                  const isSelected = activeSection === 'roles' && r.slug === selectedRoleSlug;
+                  const staged = getStagedSet(r.slug);
+                  const diff = getRoleDiff(r.slug);
+                  const diffCount = diff.added.length + diff.removed.length;
+                  return (
+                    <li key={r.slug}>
+                      <button
+                        type="button"
+                        className="rolecake-shell__nav-button"
+                        aria-current={isSelected ? 'page' : undefined}
+                        onClick={() => {
+                          onSelectRole(r.slug);
+                          onSelectSection('roles');
+                          onMobileOpenChange(false);
+                        }}
+                      >
+                        <Icon icon={r.isProtected ? lock : key} aria-hidden="true" />
+                        <span className="rolecake-shell__nav-label">{r.name}</span>
+                        {diffCount > 0 ? (
+                          <span className="rolecake-shell__pill">
+                            {`+${diff.added.length}/-${diff.removed.length}`}
+                          </span>
+                        ) : (
+                          <span className="rolecake-shell__meta">{staged.size}</span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+                <li className="rolecake-shell__divider-item">
+                  <button
+                    type="button"
+                    className="rolecake-shell__nav-button"
+                    onClick={() => {
+                      onCreateRole();
+                      onMobileOpenChange(false);
+                    }}
+                  >
+                    <Icon icon={plus} aria-hidden="true" />
+                    <span className="rolecake-shell__nav-label">新規ロールを作成</span>
+                  </button>
+                </li>
+              </ul>
+            )}
+          </nav>
+        </div>
+      </div>
+    </aside>
   );
 }

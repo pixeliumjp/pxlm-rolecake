@@ -55,10 +55,19 @@ function rolecake_register_admin_menu(): void {
 add_action( 'admin_menu', 'rolecake_register_admin_menu' );
 
 /**
- * Renders the root container for the Rolecake React application.
+ * Renders the root container and boot configuration for the Rolecake React application.
  */
 function rolecake_render_admin_page(): void {
-	echo '<div class="wrap"><div id="rolecake-root"></div></div>';
+	$boot_data = wp_json_encode(
+		array(
+			'restUrl' => esc_url_raw( rest_url( 'rolecake/v1/' ) ),
+			'nonce'   => wp_create_nonce( 'wp_rest' ),
+			'site'    => get_bloginfo( 'name' ),
+		)
+	);
+
+	wp_print_inline_script_tag( 'window.rolecakeBoot = ' . $boot_data . ';' );
+	echo '<div id="rolecake-root"></div>';
 }
 
 /**
@@ -99,20 +108,6 @@ function rolecake_enqueue_admin_assets( string $hook_suffix ): void {
 			}
 		}
 	}
-
-	$boot_data = wp_json_encode(
-		array(
-			'restUrl' => esc_url_raw( rest_url( 'rolecake/v1/' ) ),
-			'nonce'   => wp_create_nonce( 'wp_rest' ),
-			'site'    => get_bloginfo( 'name' ),
-		)
-	);
-
-	wp_add_inline_script(
-		'pxlm-rolecake-app',
-		'window.rolecakeBoot = ' . $boot_data . ';',
-		'before'
-	);
 }
 add_action( 'admin_enqueue_scripts', 'rolecake_enqueue_admin_assets' );
 
