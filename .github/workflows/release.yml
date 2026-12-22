@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-package:
+    name: Verify & Package Plugin
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          tools: composer:v2
+
+      - name: Install dependencies & run checks
+        run: |
+          npm ci
+          composer install --no-interaction --prefer-dist
+          composer run phpcs
+          npm run build
+
+      - name: Build production plugin archive
+        run: |
+          composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist
+          mkdir -p "${RUNNER_TEMP}/pxlm-rolecake"
+          rsync -rc --exclude-from=.distignore ./ "${RUNNER_TEMP}/pxlm-rolecake/"
+          cd "${RUNNER_TEMP}"
+          zip -qr pxlm-rolecake.zip pxlm-rolecake
+
+      - name: Upload checked release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: pxlm-rolecake-release
+          path: ${{ runner.temp }}/pxlm-rolecake.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: build-and-package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Download checked plugin archive
+        uses: actions/download-artifact@v4
+        with:
+          name: pxlm-rolecake-release
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: pxlm-rolecake.zip
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+
+      - name: Delete temporary release artifact
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while IFS= read -r id; do
+            [ -n "$id" ] || continue
+            gh api -X DELETE "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}"
+          done < <(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" --jq '.artifacts[] | select(.name == "pxlm-rolecake-release" and .expired == false) | .id')
