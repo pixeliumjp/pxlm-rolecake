@@ -1,14 +1,42 @@
 @layer wp-ui, rolecake;
 
 @layer rolecake {
-  html,
-  body {
+  body:not(.wp-admin) {
     margin: 0;
     padding: 0;
     position: relative;
     min-height: 100vh;
     background-color: var(--wpds-color-background-surface-neutral);
     color: var(--wpds-color-foreground-content-neutral);
+  }
+
+  /* Seamless full-canvas fit inside WordPress Admin (users.php?page=pxlm-rolecake) */
+  body.users_page_pxlm-rolecake #wpcontent {
+    padding-left: 0;
+  }
+
+  body.users_page_pxlm-rolecake #wpbody-content {
+    padding-bottom: 0;
+  }
+
+  body.users_page_pxlm-rolecake #wpfooter {
+    display: none;
+  }
+
+  body.users_page_pxlm-rolecake .rolecake-site-shell {
+    min-height: calc(100vh - 32px);
+  }
+
+  body.users_page_pxlm-rolecake .rolecake-site-sidebar {
+    top: 32px;
+    height: calc(100vh - 32px);
+  }
+
+  body.users_page_pxlm-rolecake .rolecake-canvas-surface {
+    min-height: calc(100vh - 48px);
+  }
+
+  #rolecake-root {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
     -webkit-font-smoothing: antialiased;
   }

@@ -8,7 +8,9 @@
 .npmrc
 node_modules
 /src
+/dist
 dist-singlefile
+blueprint.json
 index.html
 tsconfig.json
 vite.config.ts
